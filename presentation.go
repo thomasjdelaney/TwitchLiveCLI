@@ -112,15 +112,21 @@ func renderStreamTableWithPaletteAndSpans(streams []Stream, width, selected int,
 	const separator = "  "
 	const gutterWidth = 2
 	showSubscriptions := false
+	showQualities := false
 	for _, stream := range streams {
 		if stream.Subscription != nil {
 			showSubscriptions = true
-			break
+		}
+		if stream.AvailableQualities != nil || stream.QualityError != "" {
+			showQualities = true
 		}
 	}
 	headers := []string{"Channel", "Title", "Category", "Viewers", "Live For"}
 	if showSubscriptions {
 		headers = append(headers, "Subscription")
+	}
+	if showQualities {
+		headers = append(headers, "Qualities")
 	}
 	rows := make([][]string, 0, len(streams))
 	for _, stream := range streams {
@@ -140,6 +146,9 @@ func renderStreamTableWithPaletteAndSpans(streams []Stream, width, selected int,
 		if showSubscriptions {
 			row = append(row, subscriptionLabel(stream.Subscription))
 		}
+		if showQualities {
+			row = append(row, qualitySummary(stream))
+		}
 		rows = append(rows, row)
 	}
 
@@ -147,6 +156,9 @@ func renderStreamTableWithPaletteAndSpans(streams []Stream, width, selected int,
 	maxWidths := []int{20, 60, 24, 9, 9}
 	if showSubscriptions {
 		maxWidths = append(maxWidths, 20)
+	}
+	if showQualities {
+		maxWidths = append(maxWidths, 32)
 	}
 	for i, header := range headers {
 		widths[i] = ansi.StringWidthWc(header)
@@ -160,9 +172,20 @@ func renderStreamTableWithPaletteAndSpans(streams []Stream, width, selected int,
 		}
 	}
 
+	minimumWidth := gutterWidth + len(separator)*(len(headers)-1) + len(headers)
+	if width < minimumWidth {
+		width = minimumWidth
+	}
 	available := width - gutterWidth - len(separator)*(len(headers)-1)
+	shrinkOrder := []int{1, 2, 0, 4, 3}
+	if showSubscriptions {
+		shrinkOrder = append(shrinkOrder, 5)
+	}
+	if showQualities {
+		shrinkOrder = append(shrinkOrder, len(headers)-1)
+	}
 	for excess := totalWidth(widths) - available; excess > 0; excess-- {
-		for _, column := range []int{1, 2, 0, 4, 3} {
+		for _, column := range shrinkOrder {
 			if widths[column] > 1 {
 				widths[column]--
 				break
@@ -285,6 +308,9 @@ func renderStreamCardsWithPaletteAndSpans(streams []Stream, width, selected int,
 			subscriptionLine := "Subscription: " + subscriptionLabel(stream.Subscription)
 			plainLines, styledLines = appendStyledCardDetails(plainLines, styledLines, subscriptionLine, contentWidth-2, palette)
 		}
+		if stream.AvailableQualities != nil || stream.QualityError != "" {
+			plainLines, styledLines = appendStyledCardDetails(plainLines, styledLines, "Qualities: "+qualitySummary(stream), contentWidth-2, palette)
+		}
 		spans[i].start = lineIndex
 		isSelected := i == selected
 		for lineIndexInCard, line := range styledLines {
@@ -306,6 +332,16 @@ func renderStreamCardsWithPaletteAndSpans(streams []Stream, width, selected int,
 		}
 	}
 	return strings.TrimRight(output.String(), "\n"), spans
+}
+
+func qualitySummary(stream Stream) string {
+	if stream.QualityError != "" {
+		return "unavailable: " + stream.QualityError
+	}
+	if len(stream.AvailableQualities) == 0 {
+		return "none found"
+	}
+	return strings.Join(stream.AvailableQualities, ", ")
 }
 
 func streamCardChannelName(stream Stream) string {

@@ -468,6 +468,34 @@ func TestRenderStreamTableEmptyState(t *testing.T) {
 	}
 }
 
+func TestSnapshotCardsIncludeQualitiesInsideEachCard(t *testing.T) {
+	got := renderStreams([]Stream{
+		{Login: "first", Title: "First stream", AvailableQualities: []string{"360p", "720p", "best"}},
+		{Login: "second", Title: "Second stream", QualityError: "Streamlink unavailable"},
+	}, 80, false)
+	plain := ansi.Strip(got)
+	if !strings.Contains(plain, "Qualities: 360p, 720p, best") {
+		t.Fatalf("card should include its available qualities:\n%s", plain)
+	}
+	if !strings.Contains(plain, "Qualities: unavailable: Streamlink unavailable") {
+		t.Fatalf("card should include its quality discovery error:\n%s", plain)
+	}
+	if strings.Contains(plain, "second qualities:") {
+		t.Fatalf("qualities should not be printed as trailing output:\n%s", plain)
+	}
+}
+
+func TestSnapshotTableIncludesQualitiesColumn(t *testing.T) {
+	got := renderStreams([]Stream{
+		{Login: "first", Title: "First stream", AvailableQualities: []string{"360p", "720p", "best"}},
+		{Login: "second", Title: "Second stream", QualityError: "missing"},
+	}, 100, true)
+	plain := ansi.Strip(got)
+	if !strings.Contains(plain, "Qualities") || !strings.Contains(plain, "360p, 720p, best") || !strings.Contains(plain, "unavailable: missing") {
+		t.Fatalf("table should include a qualities column and per-stream results:\n%s", plain)
+	}
+}
+
 func TestRenderStreamCardsPrefixesEveryLineAndFitsWidth(t *testing.T) {
 	got := renderStreamCards([]Stream{
 		{Name: "Channel One", Title: "A wrapped stream title with several words", Game: "Game", Viewers: 123},

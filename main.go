@@ -177,15 +177,6 @@ func runSnapshot(ctx context.Context, api *Twitch, options cliFlags, prefs prefe
 		return nil
 	}
 	render(streams, prefs.Display == "table")
-	if *options.listQualities {
-		for _, stream := range streams {
-			if stream.QualityError != "" {
-				fmt.Printf("%s qualities: error: %s\n", stream.Login, stream.QualityError)
-			} else {
-				fmt.Printf("%s qualities: %s\n", stream.Login, strings.Join(stream.AvailableQualities, ", "))
-			}
-		}
-	}
 	return nil
 }
 
