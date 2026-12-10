@@ -56,6 +56,15 @@ func TestParseStreamlinkQualityJSON(t *testing.T) {
 	}
 }
 
+func TestSortQualitiesPutsVideoModesBeforeNamedModes(t *testing.T) {
+	qualities := []string{"worst", "720p60", "best", "360p", "audio_only", "720p"}
+	sortQualities(qualities)
+	want := []string{"360p", "720p", "720p60", "audio_only", "best", "worst"}
+	if !reflect.DeepEqual(qualities, want) {
+		t.Fatalf("sorted qualities = %v, want %v", qualities, want)
+	}
+}
+
 func TestParseStreamlinkQualityJSONRejectsMissingStreamList(t *testing.T) {
 	if _, err := parseStreamlinkQualityJSON([]byte(`{"plugin":"twitch"}`)); err == nil {
 		t.Fatal("expected missing streams error")

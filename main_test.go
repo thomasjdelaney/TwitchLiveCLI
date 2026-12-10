@@ -980,6 +980,34 @@ func TestLiveModeEnterOnEmptyListDoesNothing(t *testing.T) {
 	}
 }
 
+func TestLiveModeQualityPickerSelectionAndCancel(t *testing.T) {
+	model := testLiveModeModel("table", []Stream{{Login: "channel"}}, 0, 80, 12)
+	model.viewer = viewerOptions{Viewer: "streamlink", Quality: "middle"}
+	updated, _ := model.Update(qualitiesDiscoveredMsg{channel: "channel", qualities: []string{"360p", "720p", "best"}})
+	model = updated.(liveModeModel)
+	if !model.qualityPicker || model.selectedQuality != 0 {
+		t.Fatalf("picker state = active:%v selection:%d, want active and configured middle quality", model.qualityPicker, model.selectedQuality)
+	}
+	model, _ = pressLiveModeKey(model, "down")
+	if model.selectedQuality != 1 {
+		t.Fatalf("selected quality = %d, want 1 after Down", model.selectedQuality)
+	}
+	model, cmd := pressLiveModeKey(model, "esc")
+	if cmd != nil || model.qualityPicker || model.launching {
+		t.Fatalf("cancel state = %+v, cmd=%v", model, cmd)
+	}
+}
+
+func TestPreferredQualityIndexUsesConfiguredChoiceOrBest(t *testing.T) {
+	qualities := []string{"360p", "720p", "1080p", "best"}
+	if got := preferredQualityIndex(qualities, "720p"); got != 1 {
+		t.Fatalf("configured choice index = %d, want 1", got)
+	}
+	if got := preferredQualityIndex(qualities, "missing"); got != 3 {
+		t.Fatalf("fallback choice index = %d, want best at 3", got)
+	}
+}
+
 func testLiveModeModel(display string, streams []Stream, selected, width, height int) liveModeModel {
 	return liveModeModel{
 		ctx:       context.Background(),

@@ -112,7 +112,44 @@ func listStreamQualities(ctx context.Context, streamlinkPath, streamURL string) 
 	if err != nil {
 		return nil, err
 	}
+	sortQualities(names)
 	return names, nil
+}
+
+func discoverStreamQualities(ctx context.Context, channel string) ([]string, error) {
+	streamlinkPath, err := exec.LookPath("streamlink")
+	if err != nil {
+		return nil, fmt.Errorf("Streamlink is required to list available qualities; install it or add it to PATH: %w", err)
+	}
+	return listStreamQualities(ctx, streamlinkPath, "https://www.twitch.tv/"+channel)
+}
+
+func sortQualities(names []string) {
+	sort.Slice(names, func(i, j int) bool {
+		left, right := videoQualityPattern.FindStringSubmatch(names[i]), videoQualityPattern.FindStringSubmatch(names[j])
+		if left == nil || right == nil {
+			if left == nil && right == nil {
+				return names[i] < names[j]
+			}
+			return left != nil
+		}
+		leftResolution, _ := strconv.Atoi(left[1])
+		rightResolution, _ := strconv.Atoi(right[1])
+		if leftResolution != rightResolution {
+			return leftResolution < rightResolution
+		}
+		leftFPS, rightFPS := 0, 0
+		if left[2] != "" {
+			leftFPS, _ = strconv.Atoi(left[2])
+		}
+		if right[2] != "" {
+			rightFPS, _ = strconv.Atoi(right[2])
+		}
+		if leftFPS != rightFPS {
+			return leftFPS < rightFPS
+		}
+		return names[i] < names[j]
+	})
 }
 
 func parseStreamlinkQualityJSON(data []byte) ([]string, error) {

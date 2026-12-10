@@ -39,15 +39,17 @@ type streamResponse struct {
 	Data []Stream `json:"data"`
 }
 type Stream struct {
-	ID           string            `json:"id"`
-	UserID       string            `json:"user_id"`
-	Login        string            `json:"user_login"`
-	Name         string            `json:"user_name"`
-	Game         string            `json:"game_name"`
-	Title        string            `json:"title"`
-	Viewers      int               `json:"viewer_count"`
-	StartedAt    time.Time         `json:"started_at"`
-	Subscription *SubscriptionInfo `json:"subscription,omitempty"`
+	ID                 string            `json:"id"`
+	UserID             string            `json:"user_id"`
+	Login              string            `json:"user_login"`
+	Name               string            `json:"user_name"`
+	Game               string            `json:"game_name"`
+	Title              string            `json:"title"`
+	Viewers            int               `json:"viewer_count"`
+	StartedAt          time.Time         `json:"started_at"`
+	Subscription       *SubscriptionInfo `json:"subscription,omitempty"`
+	AvailableQualities []string          `json:"available_qualities,omitempty"`
+	QualityError       string            `json:"quality_error,omitempty"`
 }
 
 type SubscriptionInfo struct {

@@ -34,6 +34,10 @@ type liveModeModel struct {
 	selected            int
 	openErr             error
 	launching           bool
+	qualityPicker       bool
+	availableQualities  []string
+	selectedQuality     int
+	qualityChannel      string
 	spinner             spinner.Model
 	spinnerTicking      bool
 	activeStreams       int
@@ -89,6 +93,12 @@ type viewerPreparedMsg struct {
 	channel string
 	plan    launchPlan
 	err     error
+}
+
+type qualitiesDiscoveredMsg struct {
+	channel   string
+	qualities []string
+	err       error
 }
 
 type streamFinishedMsg struct {
@@ -209,137 +219,24 @@ func (m liveModeModel) launchStatus() string {
 func (m liveModeModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := message.(type) {
 	case tea.BackgroundColorMsg:
-		if msg.IsDark() {
-			m.palette = darkPalette()
-		} else {
-			m.palette = lightPalette()
-		}
-		m.spinner.Style = m.palette.titleStyle()
-		m.notificationManager, _, _ = m.notificationManager.Update(msg)
+		return m.updateBackground(msg)
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
-		m.notificationManager, _, _ = m.notificationManager.Update(msg)
-		m.clampScroll()
+		return m.updateWindowSize(msg)
 	case tea.KeyPressMsg:
-		if m.screen == notificationManagerScreen {
-			return m.updateNotificationManager(msg)
-		}
-		switch msg.String() {
-		case "q", "esc", "ctrl+c":
-			return m, tea.Quit
-		case "enter":
-			if !m.launching {
-				if cmd := m.openSelected(); cmd != nil {
-					m.launching = true
-					m.openErr = nil
-					return m, tea.Batch(cmd, m.startSpinner())
-				}
-			}
-		case "r":
-			if !m.fetching {
-				m.fetching = true
-				m.refreshErr = nil
-				return m, tea.Batch(m.fetch(), m.startSpinner())
-			}
-		case "n":
-			m.screen = notificationManagerScreen
-			var cmd tea.Cmd
-			m.notificationManager, cmd = m.notificationManager.open()
-			return m, cmd
-		case "up", "k":
-			m.moveSelection(-1)
-		case "down", "j":
-			m.moveSelection(1)
-		case "pgup":
-			m.scroll -= m.bodyHeight()
-		case "pgdown":
-			m.scroll += m.bodyHeight()
-		case "home":
-			m.selectStream(0)
-		case "end":
-			m.selectStream(len(m.streams) - 1)
-		}
-		m.clampScroll()
+		return m.updateKey(msg)
 	case deviceAuthorizationMsg:
-		m.deviceURL = msg.url
-		m.deviceCode = msg.code
+		m.deviceURL, m.deviceCode = msg.url, msg.code
 	case spinner.TickMsg:
-		if m.launching || m.fetching {
-			var cmd tea.Cmd
-			m.spinner, cmd = m.spinner.Update(msg)
-			return m, cmd
-		}
-		m.spinnerTicking = false
-	case notificationManagerTickMsg:
-		return m.updateNotificationManager(msg)
-	case streamOpenResultMsg:
-		m.launching = false
-		m.openErr = msg.err
-	case streamFinishedMsg:
-		if m.activeStreams > 0 {
-			m.activeStreams--
-		}
-		if msg.err != nil {
-			m.openErr = fmt.Errorf("Streamlink for %s: %w", msg.channel, msg.err)
-		}
-	case viewerPreparedMsg:
-		if msg.err != nil {
-			m.launching = false
-			m.openErr = msg.err
-			break
-		}
-		if err := startChat(msg.plan); err != nil {
-			m.launching = false
-			m.openErr = err
-			break
-		}
-		if msg.plan.stream == nil {
-			m.launching = false
-			m.openErr = errors.New("Streamlink launch plan has no process")
-			break
-		}
-		if err := m.startStreamProcess(msg.plan.stream); err != nil {
-			m.launching = false
-			m.openErr = fmt.Errorf("start Streamlink for %s: %w", msg.channel, err)
-			break
-		}
-		m.launching = false
-		m.activeStreams++
-		return m, func() tea.Msg {
-			err := m.waitForStream(msg.plan.stream)
-			if err != nil {
-				err = fmt.Errorf("run Streamlink: %w", err)
-			}
-			return streamFinishedMsg{channel: msg.channel, err: err}
-		}
-	case liveModeResultMsg:
-		m.fetching = false
-		m.deviceURL = ""
-		m.deviceCode = ""
-		if msg.err != nil {
-			m.refreshErr = msg.err
-		} else {
-			toNotify, state := notificationsForRefresh(msg.streams, m.previousLive, m.liveSeen, m.prefs.NotifyOnStartup, m.prefs.NotificationChannels)
-			m.previousLive = state
-			m.liveSeen = true
-			m.selected = reconcileSelectedStream(m.streams, m.selected, msg.streams)
-			m.streams = msg.streams
-			m.lastUpdate = time.Now()
-			m.refreshErr = nil
-			m.hasResult = true
-			m.keepSelectedVisible()
-			if cmd := m.notify(toNotify); cmd != nil {
-				return m, tea.Batch(cmd, m.scheduleRefresh())
-			}
-		}
-		m.clampScroll()
-		return m, m.scheduleRefresh()
-	case followedChannelsMsg:
+		return m.updateSpinner(msg)
+	case notificationManagerTickMsg, followedChannelsMsg:
 		return m.updateNotificationManager(msg)
 	case notificationResultMsg:
 		m.notificationErr = msg.err
 		m.notificationManager, _, _ = m.notificationManager.Update(msg)
+	case streamOpenResultMsg, streamFinishedMsg, viewerPreparedMsg, qualitiesDiscoveredMsg:
+		return m.updatePlayback(message)
+	case liveModeResultMsg:
+		return m.updateLiveResult(msg)
 	case liveModeTickMsg:
 		if !m.fetching {
 			m.fetching = true
@@ -399,6 +296,22 @@ func (m liveModeModel) View() tea.View {
 	header = append(header, strings.Repeat("─", width))
 
 	var body []string
+	if m.qualityPicker {
+		body = append(body, "Choose stream quality", "")
+		for i, quality := range m.availableQualities {
+			prefix := "  "
+			if i == m.selectedQuality {
+				prefix = "> "
+			}
+			body = append(body, prefix+quality)
+		}
+		body = append(body, "", "↑/k up · ↓/j down · enter launch · esc cancel")
+		lines := append(header, body...)
+		view := tea.NewView(strings.Join(lines, "\n"))
+		view.AltScreen = true
+		return view
+	}
+
 	switch {
 	case !m.hasResult && m.refreshErr != nil:
 		body = []string{"Could not load live channels. Press r to retry."}
@@ -518,13 +431,37 @@ func (m liveModeModel) openSelected() tea.Cmd {
 	channel := m.streams[m.selected].Login
 	if m.viewer.Viewer == "streamlink" {
 		return func() tea.Msg {
-			plan, err := prepareLaunch(m.ctx, channel, m.viewer)
-			return viewerPreparedMsg{channel: channel, plan: plan, err: err}
+			qualities, err := discoverStreamQualities(m.ctx, channel)
+			return qualitiesDiscoveredMsg{channel: channel, qualities: qualities, err: err}
 		}
 	}
 	return func() tea.Msg {
 		return streamOpenResultMsg{err: launchChannel(m.ctx, channel, m.viewer)}
 	}
+}
+
+func preferredQualityIndex(qualities []string, preferred string) int {
+	for i, quality := range qualities {
+		if quality == preferred {
+			return i
+		}
+	}
+	if preferred == "middle" {
+		quality, err := middleVideoQuality(qualities)
+		if err == nil {
+			for i, available := range qualities {
+				if available == quality {
+					return i
+				}
+			}
+		}
+	}
+	for i, quality := range qualities {
+		if quality == "best" {
+			return i
+		}
+	}
+	return 0
 }
 
 func (m liveModeModel) startStreamProcess(cmd *exec.Cmd) error {

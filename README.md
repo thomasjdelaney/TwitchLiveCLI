@@ -141,6 +141,7 @@ Notifications are off for all channels by default. They are delivered only while
 | `twitch-live-cli --subscriptions` | Include subscription status and tier. |
 | `twitch-live-cli --refresh-interval 2m` | Set the live screen refresh interval (minimum `2s`). |
 | `twitch-live-cli --open twitchdev` | Open a followed channel if it is live. |
+| `twitch-live-cli --list-qualities` | List available Streamlink qualities for each live channel in the snapshot. |
 | `twitch-live-cli notifications` | Manage desktop notification preferences (requires an interactive terminal). |
 | `twitch-live-cli --logout` | Remove saved Twitch credentials. |
 | `twitch-live-cli --version` | Show the installed version. |
@@ -148,7 +149,7 @@ Notifications are off for all channels by default. They are delivered only while
 | `twitch-live-cli --no-store` | Keep credentials only for the current run. |
 | `twitch-live-cli --help` | List all options. |
 
-Sort fields: `viewers`, `channel`, `title`, `category`, `live_duration`, `subscribed`, and `sub_tier`. Text fields default to ascending order; other fields default to descending. Subscription sorting requires `--subscriptions`. `--json` cannot be combined with `--display`; `--open` selects a channel to launch and cannot be combined with `--once`, `--json`, or `--display`.
+Sort fields: `viewers`, `channel`, `title`, `category`, `live_duration`, `subscribed`, and `sub_tier`. Text fields default to ascending order; other fields default to descending. Subscription sorting requires `--subscriptions`. `--json` cannot be combined with `--display`; `--open` selects a channel to launch and cannot be combined with `--once`, `--json`, or `--display`. `--list-qualities` adds available Streamlink qualities to each stream in JSON output and requires Streamlink on `PATH`.
 
 ## Configuration
 
@@ -218,6 +219,7 @@ notify_on_startup = false
 ## Playback and chat
 
 - The default viewer opens streams in your browser.
+- In the live screen with `viewer = "streamlink"`, press `Enter` on a channel to choose from its available qualities before playback starts. Your configured `quality` is selected when available; the choice applies to that launch only. Press `Esc` to return without opening the stream or chat.
 - Streamlink playback requires [Streamlink](https://streamlink.github.io/) and mpv or VLC on your `PATH`.
 - Choose a player or quality with `--player vlc` and `--quality 720p60`.
 - `--low-latency` enables Streamlink's Twitch low-latency mode; set `--viewer streamlink` to use it.

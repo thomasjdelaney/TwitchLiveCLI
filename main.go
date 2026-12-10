@@ -29,18 +29,9 @@ func run(args []string) error {
 	if len(args) > 0 && args[0] == "notifications" {
 		return runNotifications(args[1:])
 	}
-	fs := flag.NewFlagSet("twitch-live-cli", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	options := registerFlags(fs)
-	fs.Usage = func() { printUsage(fs.Output()) }
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	options, provided, help, err := parseCLIArgs(args)
+	if err != nil || help {
 		return err
-	}
-	if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
 	if *options.showVersion && *options.update {
 		return errors.New("--version and --update cannot be used together")
@@ -52,17 +43,10 @@ func run(args []string) error {
 	if *options.update {
 		return updateCommand()
 	}
-	provided := make(map[string]bool)
-	fs.Visit(func(f *flag.Flag) { provided[f.Name] = true })
-	if *options.jsonOutput && provided["display"] {
-		return errors.New("--json and --display cannot be used together")
+	if err := validateCLIOptions(options, provided); err != nil {
+		return err
 	}
-	if *options.openLogin != "" && (*options.once || *options.jsonOutput || provided["display"]) {
-		return errors.New("--open cannot be combined with --once, --json, or --display")
-	}
-	if *options.clientID == "" {
-		return errors.New("client ID is empty; set --client-id or TWITCH_CLIENT_ID")
-	}
+
 	store := &CredentialStore{Disabled: *options.noStore}
 	if *options.logout {
 		if *options.noStore {
@@ -74,22 +58,12 @@ func run(args []string) error {
 		fmt.Println("Saved Twitch credentials removed.")
 		return nil
 	}
+
 	basePreferences, err := loadPreferences(*options.configPath)
 	if err != nil {
 		return err
 	}
-	resolvedPreferences, err := resolvePreferences(basePreferences, preferenceOverrides{
-		Display:         override[string]{Value: *options.display, Set: provided["display"]},
-		SortBy:          override[string]{Value: *options.sortBy, Set: provided["sort-by"]},
-		SortOrder:       override[string]{Value: *options.sortOrder, Set: provided["sort-order"]},
-		RefreshInterval: override[string]{Value: *options.refreshInterval, Set: provided["refresh-interval"]},
-		Subscriptions:   override[bool]{Value: *options.subscriptions, Set: provided["subscriptions"]},
-		Viewer:          override[string]{Value: *options.viewer, Set: provided["viewer"]},
-		Player:          override[string]{Value: *options.player, Set: provided["player"]},
-		Chat:            override[bool]{Value: *options.chat, Set: provided["chat"]},
-		Quality:         override[string]{Value: *options.quality, Set: provided["quality"]},
-		LowLatency:      override[bool]{Value: *options.lowLatency, Set: provided["low-latency"]},
-	})
+	resolvedPreferences, err := resolveCLIOptions(basePreferences, options, provided)
 	if err != nil {
 		return err
 	}
@@ -105,9 +79,63 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	auth := &OAuth{ClientID: *options.clientID, Store: store, Subscriptions: resolvedPreferences.Subscriptions}
-	willRunLiveMode := shouldRunLiveMode(*options.once, *options.jsonOutput, *options.openLogin, interactiveTerminal())
-	auth.LogWriter = authLogDestination(!willRunLiveMode && *options.openLogin == "", authLogFile)
 	api := &Twitch{ClientID: *options.clientID, Auth: auth, Subscriptions: resolvedPreferences.Subscriptions}
+	return runConfiguredCommand(ctx, options, basePreferences, resolvedPreferences, auth, api, authLogFile)
+}
+
+func parseCLIArgs(args []string) (cliFlags, map[string]bool, bool, error) {
+	fs := flag.NewFlagSet("twitch-live-cli", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	options := registerFlags(fs)
+	fs.Usage = func() { printUsage(fs.Output()) }
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return options, nil, true, nil
+		}
+		return cliFlags{}, nil, false, err
+	}
+	if fs.NArg() != 0 {
+		return cliFlags{}, nil, false, fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	provided := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { provided[f.Name] = true })
+	return options, provided, false, nil
+}
+
+func validateCLIOptions(options cliFlags, provided map[string]bool) error {
+	if *options.jsonOutput && provided["display"] {
+		return errors.New("--json and --display cannot be used together")
+	}
+	if *options.openLogin != "" && (*options.once || *options.jsonOutput || provided["display"]) {
+		return errors.New("--open cannot be combined with --once, --json, or --display")
+	}
+	if *options.listQualities && *options.openLogin != "" {
+		return errors.New("--list-qualities cannot be combined with --open")
+	}
+	if *options.clientID == "" {
+		return errors.New("client ID is empty; set --client-id or TWITCH_CLIENT_ID")
+	}
+	return nil
+}
+
+func resolveCLIOptions(base preferences, options cliFlags, provided map[string]bool) (preferences, error) {
+	return resolvePreferences(base, preferenceOverrides{
+		Display:         override[string]{Value: *options.display, Set: provided["display"]},
+		SortBy:          override[string]{Value: *options.sortBy, Set: provided["sort-by"]},
+		SortOrder:       override[string]{Value: *options.sortOrder, Set: provided["sort-order"]},
+		RefreshInterval: override[string]{Value: *options.refreshInterval, Set: provided["refresh-interval"]},
+		Subscriptions:   override[bool]{Value: *options.subscriptions, Set: provided["subscriptions"]},
+		Viewer:          override[string]{Value: *options.viewer, Set: provided["viewer"]},
+		Player:          override[string]{Value: *options.player, Set: provided["player"]},
+		Chat:            override[bool]{Value: *options.chat, Set: provided["chat"]},
+		Quality:         override[string]{Value: *options.quality, Set: provided["quality"]},
+		LowLatency:      override[bool]{Value: *options.lowLatency, Set: provided["low-latency"]},
+	})
+}
+
+func runConfiguredCommand(ctx context.Context, options cliFlags, basePreferences, resolvedPreferences preferences, auth *OAuth, api *Twitch, authLogFile io.Writer) error {
+	willRunLiveMode := shouldRunLiveMode(*options.once, *options.jsonOutput, *options.openLogin, interactiveTerminal()) && !*options.listQualities
+	auth.LogWriter = authLogDestination(!willRunLiveMode && *options.openLogin == "", authLogFile)
 	viewerOptions := viewerOptionsFromPreferences(resolvedPreferences)
 	if willRunLiveMode {
 		return runLiveModeTUI(ctx, api, liveModeOptions{
@@ -116,29 +144,47 @@ func run(args []string) error {
 			viewer: viewerOptions, preferences: basePreferences, initialScreen: liveScreen,
 		})
 	}
-	streams, err := api.LiveFollowedSorted(ctx, resolvedPreferences.SortBy, resolvedPreferences.SortOrder)
+	return runSnapshot(ctx, api, options, resolvedPreferences, viewerOptions)
+}
+
+func runSnapshot(ctx context.Context, api *Twitch, options cliFlags, prefs preferences, viewerOptions viewerOptions) error {
+	streams, err := api.LiveFollowedSorted(ctx, prefs.SortBy, prefs.SortOrder)
 	if err != nil {
 		return err
 	}
 	if *options.openLogin != "" {
-		var found *Stream
 		for i := range streams {
 			if strings.EqualFold(streams[i].Login, *options.openLogin) {
-				found = &streams[i]
-				break
+				return launchChannel(ctx, streams[i].Login, viewerOptions)
 			}
 		}
-		if found == nil {
-			return fmt.Errorf("%q is not currently live among your followed channels", *options.openLogin)
+		return fmt.Errorf("%q is not currently live among your followed channels", *options.openLogin)
+	}
+	if *options.listQualities {
+		for i := range streams {
+			qualities, qualityErr := discoverStreamQualities(ctx, streams[i].Login)
+			if qualityErr != nil {
+				streams[i].QualityError = qualityErr.Error()
+				continue
+			}
+			streams[i].AvailableQualities = qualities
 		}
-		return launchChannel(ctx, found.Login, viewerOptions)
 	}
 	if *options.jsonOutput {
 		if err := json.NewEncoder(os.Stdout).Encode(streams); err != nil {
 			return fmt.Errorf("write JSON: %w", err)
 		}
-	} else {
-		render(streams, resolvedPreferences.Display == "table")
+		return nil
+	}
+	render(streams, prefs.Display == "table")
+	if *options.listQualities {
+		for _, stream := range streams {
+			if stream.QualityError != "" {
+				fmt.Printf("%s qualities: error: %s\n", stream.Login, stream.QualityError)
+			} else {
+				fmt.Printf("%s qualities: %s\n", stream.Login, strings.Join(stream.AvailableQualities, ", "))
+			}
+		}
 	}
 	return nil
 }
@@ -228,6 +274,7 @@ type cliFlags struct {
 	clientID, display, sortBy, sortOrder, refreshInterval *string
 	viewer, player, quality, configPath, openLogin        *string
 	jsonOutput, subscriptions, chat, lowLatency           *bool
+	listQualities                                         *bool
 	once, noStore, logout                                 *bool
 	showVersion                                           *bool
 	update                                                *bool
@@ -247,6 +294,7 @@ func registerFlags(fs *flag.FlagSet) cliFlags {
 		player:          fs.String("player", "", "Streamlink player: mpv (default) or vlc"),
 		chat:            fs.Bool("chat", false, "open Chatterino alongside the stream"),
 		quality:         fs.String("quality", "", "Streamlink quality (default: middle available video quality)"),
+		listQualities:   fs.Bool("list-qualities", false, "list available Streamlink qualities for live channels"),
 		lowLatency:      fs.Bool("low-latency", false, "enable Streamlink Twitch low-latency mode"),
 		once:            fs.Bool("once", false, "show one snapshot instead of the live screen"),
 		configPath:      fs.String("config", "", "read preferences from this TOML file"),
